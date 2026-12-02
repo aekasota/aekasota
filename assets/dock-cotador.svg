@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="38" viewBox="0 0 256 38" role="img" aria-label="03 cotador-logistico">
+  <rect x="0.5" y="0.5" width="255" height="37" rx="9" fill="#17171A" stroke="#2A2A2F" stroke-width="1"/>
+  <rect x="8" y="8" width="30" height="22" rx="5" fill="#1F1F23" stroke="#2A2A2F" stroke-width="1"/>
+  <text x="23" y="23" text-anchor="middle" fill="#FF5C7A" font-family="ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" letter-spacing="0.02em">03</text>
+  <text x="50" y="23.5" fill="#F2EEE6" font-family="ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" letter-spacing="0.01em">cotador-logistico</text>
+  <path d="M233 23.5 L241.5 15 M235.5 15 H241.5 V21" fill="none" stroke="#948F89" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
