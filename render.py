@@ -1,27 +1,14 @@
 #!/usr/bin/env python3
-"""hyak (@aekasota) — Op-Art ASCII Linux Terminal Renderer.
-
-Fuses:
-  - BOLADAO / Ondas Op-Art design grammar (#FA023E crimson / #161616 near-black, 60/40,
-    huge blobby contours left -> compressed sinuous ribbons right, flat fill, solid Leito,
-    architectural top notch & live cutout "furo")
-  - ASCII-generator calibrated monospace density & contour-edge mapping
-  - terminaltexteffects (TTE) sweep / decrypt / diagonal glint choreography & pixel-exact
-    block-element WebP rendering
-  - FTXUI / wego clean box-drawing TUI discipline
-
-Usage:
-  python render.py --preview        # Render static diagnostic frames (PNG)
-  python render.py                  # Render lossless animated assets/hyak-terminal.webp
-  python render.py --live           # Run live 24-bit Truecolor Op-Art TUI in a Linux terminal!
-"""
 
 from __future__ import annotations
 
 import argparse
 import math
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -40,11 +27,30 @@ TEXT = (0xF2, 0xEE, 0xE6)       # --text (warm paper cream)
 TEXT2 = (0xA8, 0xA3, 0x9C)      # --text-2
 TEXT3 = (0x8A, 0x85, 0x80)      # --text-3
 
+# Daisy accents (harmonized with BOLADAO --text / --warn / --ok tokens)
+DAISY_WHITE = (0xF2, 0xEE, 0xE6)
+DAISY_SOFT = (0xD2, 0xCD, 0xC5)
+DAISY_GOLD = (0xFF, 0xB5, 0x47)
+DAISY_GOLD_HI = (0xFF, 0xE0, 0x78)
+DAISY_GOLD_DEEP = (0xE0, 0x86, 0x18)
+DAISY_STEM = (0x4A, 0xC9, 0x7A)
+DAISY_LEAF = (0x34, 0xA4, 0x62)
+
+# FTXUI 2x4 Braille dot bitmask (from FTXUI/src/ftxui/dom/canvas.cpp)
+BRAILLE_BITS = (
+    (0x01, 0x08),
+    (0x02, 0x10),
+    (0x04, 0x20),
+    (0x40, 0x80),
+)
+
 PROJECTS = (
     ("01", "BOLADAO",           "media downloader · rust · webgl2"),
     ("02", "Syna",              "multitrack clipper · c++ · d3d11"),
     ("03", "cotador-logistico", "freight quoting · c# · ts"),
 )
+
+STATUS_CAPTION = "أُحِبُّكِ يا دايزي"
 
 # Custom expanded geometric block-art wordmark "HYAK" (5 rows x 41 cols)
 # Echoes Archivo Expanded (wdth 125, wght 860); rendered with pixel-exact TTE BLOCKS!
@@ -368,6 +374,71 @@ def _build_static_chrome(w: int, h: int, field_h: int, bot_h: int, f_ui, f_ui_sm
     return notch_layer, bezel, alpha_mask
 
 
+def _render_arabic_status_sprite(text: str, width: int = 320, height: int = 26):
+    """Render properly shaped RTL Arabic text with harakat via headless Chromium/Edge HarfBuzz."""
+    from PIL import Image
+
+    candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        shutil.which("chromium") or "",
+        shutil.which("google-chrome") or "",
+        shutil.which("msedge") or "",
+    ]
+    browser = next((c for c in candidates if c and Path(c).is_file()), None)
+    if browser is None:
+        return None
+
+    html = f"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>
+* {{ margin: 0; padding: 0; box-sizing: border-box; }}
+html, body {{ width: 400px; height: 120px; background: #0E0E10; overflow: hidden; }}
+#bar {{
+  position: fixed;
+  top: 0; left: 0;
+  width: {width}px; height: {height}px;
+  background: #0E0E10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}}
+span {{
+  font-family: 'Segoe UI', 'Noto Sans Arabic', 'Tahoma', sans-serif;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #9E9992;
+  -webkit-font-smoothing: antialiased;
+  line-height: {height}px;
+  transform: translateY(0.5px);
+  letter-spacing: 0;
+  word-spacing: 0.38em;
+}}
+</style></head><body><div id="bar"><span>{text}</span></div></body></html>
+"""
+    with tempfile.TemporaryDirectory(prefix="hyak-ar-") as tmp:
+        html_path = Path(tmp) / "ar.html"
+        shot_path = Path(tmp) / "ar.png"
+        html_path.write_text(html, encoding="utf-8")
+        subprocess.run(
+            [
+                browser,
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--force-device-scale-factor=1",
+                "--window-size=400,120",
+                "--virtual-time-budget=1000",
+                f"--screenshot={shot_path}",
+                html_path.as_uri(),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return Image.open(shot_path).convert("RGB").crop((0, 0, width, height))
+
+
 def _draw_diagonal_stripes(img, x0: int, y0: int, w: int, h: int, phase_px: float) -> None:
     from PIL import Image, ImageDraw
     ys = np.arange(h)[:, None]
@@ -382,6 +453,94 @@ def _draw_diagonal_stripes(img, x0: int, y0: int, w: int, h: int, phase_px: floa
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2, fill=255)
     img.paste(stripe_img, (x0, y0), mask)
+
+
+def _sample_daisy_braille(
+    sx: int,
+    sy: int,
+    aspect: float,
+    loop_u: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Sculpt a dainty 8-petal minimalist daisy on a Braille dot grid with soft periodic breeze sway."""
+    sway = math.sin(2.0 * math.pi * loop_u)
+    head_dx = 0.025 * sway
+    head_rot = 0.075 * sway
+
+    xs = ((np.arange(sx, dtype=np.float64) + 0.5) / sx - 0.50) * aspect
+    ys = (np.arange(sy, dtype=np.float64) + 0.5) / sy - 0.39
+    X, Y = np.meshgrid(xs, ys)
+
+    Xh = X - head_dx
+    Yh = Y * 1.04
+    r = np.hypot(Xh, Yh)
+
+    r_core = 0.165
+    in_core = r <= r_core
+
+    in_petal = np.zeros_like(in_core)
+    n_petals = 8
+    for k in range(n_petals):
+        ang = (2.0 * math.pi * k / n_petals) + math.pi / n_petals + head_rot
+        ca, sa = math.cos(ang), math.sin(ang)
+        u = Xh * ca + Yh * sa
+        v = -Xh * sa + Yh * ca
+        u_mid = 0.300
+        u_rad = 0.155
+        v_rad = 0.078 * (0.70 + 0.42 * np.clip((u - 0.14) / 0.22, 0.0, 1.0))
+        in_petal |= (((u - u_mid) / u_rad) ** 2 + (v / v_rad) ** 2) <= 1.0
+    in_petal &= r > (r_core + 0.024)
+
+    # Stem anchored right at the bottom dot row (standing flush on top of the crimson pill floor)
+    y_bot = ys[-1]
+    t_up = np.clip((y_bot - Y) / max(0.01, y_bot - 0.16), 0.0, 1.0)
+    stem_x = head_dx * (t_up ** 1.4)
+    in_stem = (Y >= 0.16) & (np.abs(X - stem_x) <= 0.036) & (~in_core) & (~in_petal)
+
+    # Two cute tiny leaves curving slightly up from the crimson floor
+    in_leaf = np.zeros_like(in_core)
+    for side in (-1, 1):
+        lx_c = stem_x * 0.2 + side * 0.150
+        ly_c = y_bot - 0.055
+        la = -side * (0.34 - 0.04 * sway * side)
+        du = (X - lx_c) * math.cos(la) + (Y - ly_c) * math.sin(la)
+        dv = -(X - lx_c) * math.sin(la) + (Y - ly_c) * math.cos(la)
+        in_leaf |= ((du / 0.115) ** 2 + (dv / 0.044) ** 2 <= 1.0) & (~in_core) & (~in_petal) & (~in_stem)
+
+    return in_core, in_petal, in_stem, in_leaf, Xh, Yh, r
+
+
+def _draw_daisy_perched(draw, pill: tuple[int, int, int, int], cw: int, ch: int, loop_u: float) -> None:
+    """Draw the dainty Braille daisy standing strictly on top of the crimson @aekasota floor (zero overlap)."""
+    sx, sy = 20, 18
+    dot_step, dot_sz = 3, 2
+    aspect = sx / sy
+    in_core, in_petal, in_stem, in_leaf, Xh, Yh, r = _sample_daisy_braille(sx, sy, aspect, loop_u)
+
+    cx = (pill[0] + pill[2]) // 2
+    total_w = (sx - 1) * dot_step + dot_sz
+    total_h = (sy - 1) * dot_step + dot_sz
+    start_x = cx - total_w // 2
+    # Bottom pixel of the lowest dot row sits at pill[1] - 1 (flush on the red floor, never inside red!)
+    start_y = pill[1] - total_h
+
+    for gy in range(sy):
+        py = start_y + gy * dot_step
+        if py + dot_sz - 1 >= pill[1]:
+            continue
+        for gx in range(sx):
+            px = start_x + gx * dot_step
+            col = None
+            if in_core[gy, gx]:
+                shade = -Xh[gy, gx] * 5.0 - Yh[gy, gx] * 5.0
+                col = DAISY_GOLD_HI if shade > 0.26 else (DAISY_GOLD if shade > -0.16 else DAISY_GOLD_DEEP)
+            elif in_petal[gy, gx]:
+                col = DAISY_WHITE if r[gy, gx] > 0.24 else DAISY_SOFT
+            elif in_stem[gy, gx]:
+                col = DAISY_STEM
+            elif in_leaf[gy, gx]:
+                col = DAISY_LEAF
+            if col is not None:
+                draw.rectangle((px, py, px + dot_sz - 1, py + dot_sz - 1), fill=col)
 
 
 def _draw_glyph_cell(
@@ -491,6 +650,7 @@ def render_animation(
         glyph_cache[sym] = m
 
     notch_layer, bezel, alpha_mask = _build_static_chrome(w, h, field_h, bot_h, f_ui, f_ui_sm, f_brand)
+    arabic_sprite = _render_arabic_status_sprite(STATUS_CAPTION, width=320, height=bot_h - 2)
 
     # Leito TUI card geometry (exact symmetric centering inside field!)
     leito_cols, leito_rows = 72, 15
@@ -556,10 +716,10 @@ def render_animation(
 
         # 4a. Linux terminal prompt line (row 0)
         px, py = cell_xy(2, 0)
-        draw.text((px, py + baseline), "hyak@linux", font=f_bold, fill=RED_TXT, anchor="ls")
-        draw.text((px + 10 * cw, py + baseline), ":~", font=f_med, fill=TEXT3, anchor="ls")
-        draw.text((px + 13 * cw, py + baseline), "$", font=f_bold, fill=RED, anchor="ls")
-        draw.text((px + 15 * cw, py + baseline), "./hyak", font=f_med, fill=TEXT2, anchor="ls")
+        draw.text((px, py + baseline), "hyak@1337", font=f_bold, fill=RED_TXT, anchor="ls")
+        draw.text((px + 9 * cw, py + baseline), ":~", font=f_med, fill=TEXT3, anchor="ls")
+        draw.text((px + 12 * cw, py + baseline), "$", font=f_bold, fill=RED, anchor="ls")
+        draw.text((px + 14 * cw, py + baseline), "./hyak", font=f_med, fill=TEXT2, anchor="ls")
 
         # 4b. Expanded geometric block-art HYAK wordmark (rows 2..6) + TTE diagonal crimson glint!
         glint_p = st["hyak_glint_p"]
@@ -588,10 +748,12 @@ def render_animation(
                         fill_col = _lerp_rgb(RED_TXT, TEXT, t_fade)
                 _draw_glyph_cell(draw, x, y, cw, ch, baseline, draw_sym, f_bold, fill_col)
 
-        # Signature BOLADAO crimson pill badge (@aekasota, dark ink on vivid crimson!)
-        bx, by = cell_xy(55, 5)
-        draw.rounded_rectangle((bx - 6, by - 1, bx + 15 * cw + 4, by + ch + 5), radius=6, fill=RED)
-        draw.text((bx + 7.5 * cw - 1, by + ch // 2 + 2), "@aekasota", font=f_bold, fill=BG, anchor="mm")
+        # Signature BOLADAO crimson pill badge (@aekasota, flush with HYAK baseline) + perched Braille Daisy!
+        bx, by = cell_xy(55, 6)
+        pill = (bx - 6, by - 4, bx + 15 * cw + 4, by + ch + 2)
+        draw.rounded_rectangle(pill, radius=6, fill=RED)
+        draw.text((bx + 7.5 * cw - 1, (pill[1] + pill[3]) // 2), "@aekasota", font=f_bold, fill=BG, anchor="mm")
+        _draw_daisy_perched(draw, pill, cw, ch, loop_u)
 
         # 4c. Hairline FTXUI separator (row 8)
         sx0, sy0 = cell_xy(2, 8)
@@ -666,7 +828,10 @@ def render_animation(
         draw.text((16, bar_mid), "60/40", font=f_ui_sm, fill=TEXT, anchor="lm")
         # Periodic diagonal stripe advance: 4 exact periods (4 * 14 = 56 px) per loop -> 100% seamless!
         _draw_diagonal_stripes(img, 62, bar_mid - 4, 84, 8, phase_px=loop_u * 56.0)
-        draw.text((w // 2, bar_mid), "rust · c++ · c# · ts", font=f_ui_sm, fill=TEXT3, anchor="mm")
+        if arabic_sprite is not None:
+            img.paste(arabic_sprite, ((w - arabic_sprite.width) // 2, by_bar + 1))
+        else:
+            draw.text((w // 2, bar_mid), STATUS_CAPTION, font=f_ui_sm, fill=TEXT3, anchor="mm")
         draw.text((w - 28, bar_mid), "@aekasota", font=f_ui_sm, fill=RED_TXT, anchor="rm")
         if st["cursor_on"]:
             draw.rectangle((w - 22, bar_mid - 6, w - 15, bar_mid + 5), fill=RED)
@@ -754,18 +919,46 @@ def run_live() -> None:
                     elif ir == lh - 1:
                         mid = f"{BG_SURF1}{FG_LINE}╰{'─' * (lw - 2)}╯"
                     elif ir == 1:
-                        prompt = f"  {FG_RED_TXT}{BOLD}hyak@linux{RST}{BG_SURF1}{FG_TEXT3}:~ {FG_RED}{BOLD}${RST}{BG_SURF1}{FG_TEXT2} ./hyak"
+                        prompt = f"  {FG_RED_TXT}{BOLD}hyak@1337{RST}{BG_SURF1}{FG_TEXT3}:~ {FG_RED}{BOLD}${RST}{BG_SURF1}{FG_TEXT2} ./hyak"
                         pad = lw - 2 - 22
                         mid = f"{BG_SURF1}{FG_LINE}│{prompt}{' ' * max(0, pad)}{FG_LINE}│"
-                    elif 3 <= ir <= 7:
-                        art = HYAK_GLYPHS[ir - 3]
-                        if ir == 6:
-                            badge = f"   {BG_RED}{FG_BG}{BOLD} @aekasota {RST}{BG_SURF1}"
-                            pad = lw - 2 - 2 - len(art) - 14
-                            mid = f"{BG_SURF1}{FG_LINE}│  {FG_TEXT}{art}{badge}{' ' * max(0, pad)}{FG_LINE}│"
-                        else:
-                            pad = lw - 2 - 2 - len(art)
-                            mid = f"{BG_SURF1}{FG_LINE}│  {FG_TEXT}{art}{' ' * max(0, pad)}{FG_LINE}│"
+                    elif 2 <= ir <= 7:
+                        # Build live Unicode Braille daisy rows (rows 2..6) perched over @aekasota (row 7)
+                        if ir == 2:
+                            d_core, d_petal, d_stem, d_leaf, _, _, _ = _sample_daisy_braille(20, 16, 1.25, loop_u)
+                            daisy_rows = []
+                            for dri in range(4):
+                                segs = []
+                                for dci in range(10):
+                                    bits = 0
+                                    col_ansi = FG_TEXT
+                                    for d_mask, d_col in (
+                                        (d_leaf, "\x1b[38;2;52;164;98m"),
+                                        (d_stem, "\x1b[38;2;74;201;122m"),
+                                        (d_petal, FG_TEXT),
+                                        (d_core, "\x1b[38;2;255;181;71m"),
+                                    ):
+                                        mb = 0
+                                        for ddy in range(4):
+                                            for ddx in range(2):
+                                                if d_mask[dri * 4 + ddy, dci * 2 + ddx]:
+                                                    mb |= BRAILLE_BITS[ddy][ddx]
+                                        if mb:
+                                            bits |= mb
+                                            col_ansi = d_col
+                                    segs.append(f"{col_ansi}{chr(0x2800 + bits)}" if bits else " ")
+                                daisy_rows.append("".join(segs))
+                            mid = f"{BG_SURF1}{FG_LINE}│{' ' * (lw - 2)}│"
+                        elif 3 <= ir <= 6:
+                            art = HYAK_GLYPHS[ir - 3]
+                            d_row = daisy_rows[ir - 3]
+                            gap = lw - 2 - 2 - len(art) - 13
+                            mid = f"{BG_SURF1}{FG_LINE}│  {FG_TEXT}{art}{' ' * max(1, gap)}{d_row}   {FG_LINE}│"
+                        else:  # ir == 7: bottom row of HYAK + @aekasota crimson pill directly under daisy!
+                            art = HYAK_GLYPHS[4]
+                            badge = f"{BG_RED}{FG_BG}{BOLD} @aekasota {RST}{BG_SURF1}"
+                            gap = lw - 2 - 2 - len(art) - 14
+                            mid = f"{BG_SURF1}{FG_LINE}│  {FG_TEXT}{art}{' ' * max(1, gap)}{badge}   {FG_LINE}│"
                     elif ir == 8:
                         mid = f"{BG_SURF1}{FG_LINE}│  {'─' * (lw - 6)}  │"
                     elif ir in (10, 11, 12):
@@ -785,7 +978,7 @@ def run_live() -> None:
                     lines.append(f"{BG_INK}{FG_RED}{BOLD}{row_s}{RST}")
 
             cur = f"{FG_RED}█" if st["cursor_on"] else " "
-            bar = f"{BG_SURF1} {FG_TEXT}60/40  {FG_RED}▓▓░░▓▓░░{FG_TEXT3}{'rust · c++ · c# · ts'.center(max(20, cols - 32))}{FG_RED_TXT}@aekasota {cur} {RST}"
+            bar = f"{BG_SURF1} {FG_TEXT}60/40  {FG_RED}▓▓░░▓▓░░{FG_TEXT3}{STATUS_CAPTION.center(max(20, cols - 32))}{FG_RED_TXT}@aekasota {cur} {RST}"
             lines.append(bar)
             sys.stdout.write("\x1b[H" + "\n".join(lines))
             sys.stdout.flush()
